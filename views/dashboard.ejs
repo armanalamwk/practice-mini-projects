@@ -1,0 +1,9 @@
+<%- include("./layout/boilerplate.ejs")%>
+
+<h1>Welcome, <%= user.name %>!</h1>
+
+<p>Your email: <%= user.email %></p>
+
+<form action="/logout" method="POST">
+    <button type="submit">Logout</button>
+</form>
