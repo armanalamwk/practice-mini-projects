@@ -1,6 +1,9 @@
 const express=require('express');
 const app=express();
 const session = require('express-session');
+const {signupSchema, loginSchema}= require("./schema");
+const ExpressError= require("./utils/ExpressError");
+
 const { isLoggedIn } = require("./middleware");
 app.use(express.urlencoded({ extended: true }));
 const path = require('path');
@@ -39,41 +42,63 @@ app.use(session({
         httpOnly: true
     }
 }));
-
+app.get("/test-error",(req,res)=>{
+    throw new ExpressError(404,"Page Not Found");
+})
 app.get("/login",(req,res)=>{
     res.render("loginForm");
     console.log("Home page working");
     
 })
 
-app.post("/login",async(req,res)=>{
-    let{email,password}=req.body;
-    let user= await User.findOne({email:email});
-    console.log(user);
-    if(!user){
-         return console.send("email not found");
-       
-  
+app.post("/login", async (req, res, next) => {
+    try {
+        const { error } = loginSchema.validate(req.body);
+
+        if (error) {
+            throw new ExpressError(400, error.details[0].message);
+        }
+
+        const { email, password } = req.body;
+
+        const user = await User.findOne({ email });
+
+        if (!user) {
+            throw new ExpressError(404, "Account does not exist");
+        }
+
+        const isMatch = await bcrypt.compare(password, user.password);
+
+        if (!isMatch) {
+            throw new ExpressError(401, "Incorrect password");
+        }
+
+        req.session.userId = user._id;
+
+        res.redirect("/dashboard");
+
+    } catch (err) {
+        next(err);
     }
-    const isMatch = await bcrypt.compare(password, user.password);
-
-
-      if(!isMatch){
-       return res.send("incorrect password")
-    }
-    req.session.userId = user._id;
-    console.log(req.session.userId);
-
-     res.redirect("/dashboard");
-    
-    
 });
 
-app.get("/dashboard",isLoggedIn,async(req,res)=>{
-    const user = await User.findById(req.session.userId)
-        .select("name email");
+app.get("/dashboard", isLoggedIn, async (req, res, next) => {
+    try {
+        const user = await User.findById(req.session.userId)
+            .select("name email");
 
-    res.render("dashboard", { user });
+        if (!user) {
+            req.session.destroy(() => {
+                res.redirect("/login");
+            });
+            return;
+        }
+
+        res.render("dashboard", { user });
+
+    } catch (err) {
+        next(err);
+    }
 });
 
 app.get("/signup",(req,res)=>{
@@ -81,39 +106,44 @@ app.get("/signup",(req,res)=>{
    
 })
 
-app.post("/signup", async(req,res)=>{
-  let {name,email,password}= req.body;
-  if(await User.findOne({email})){
-    return res.send("email already exist");
-  }
-  const newUser= new User({
-  });
-  console.log(req.body);
-   newUser.name=name;
-    newUser.email=email;
-    newUser.password=await bcrypt.hash(password,10 ) ;
+app.post("/signup", async (req, res, next) => {
+    try {
+        const { error } = signupSchema.validate(req.body);
 
-    await newUser.save();
-    console.log(newUser);
-    res.send("Account Creataed Successfully");
-    
-    
+        if (error) {
+            throw new ExpressError(400, error.details[0].message);
+        }
 
+        let { name, email, password } = req.body;
 
- 
+        if (await User.findOne({ email })) {
+            throw new ExpressError(409, "Email already exists");
+        }
+
+        const newUser = new User({
+            name,
+            email,
+            password: await bcrypt.hash(password, 10)
+        });
+
+        await newUser.save();
+
+        res.send("Account Created Successfully");
+
+    } catch (err) {
+        next(err);
+    }
 });
 
-app.post("/logout",(req,res)=>{
-
+app.post("/logout", (req, res, next) => {
     req.session.destroy((err) => {
         if (err) {
-            return res.send("Error while logging out");
+            return next(err);
         }
 
         res.clearCookie("connect.sid");
         res.redirect("/login");
     });
-    
 });
 
 
@@ -123,3 +153,9 @@ app.listen(port,()=>{
     console.log(`Server Working on http://localhost:${port}`);
 })
 
+
+app.use((err, req, res, next) => {
+    let { statusCode = 500, message = "Something went wrong" } = err;
+
+    res.status(statusCode).send(message);
+});
